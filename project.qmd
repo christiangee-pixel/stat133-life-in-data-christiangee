@@ -1,6 +1,6 @@
 ---
 title: Your Life in Data
-author: Your Name Here
+author: Christian Gee
 format: revealjs
 ---
 
@@ -31,20 +31,46 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 #| label: setup
 #| include: false
 # Load the packages you use here.
+
+library(tidyverse)
+library(jsonlite)
+library(lubridate)
+library(gt)
+
 ```
 
 # Part 1: Staff YouTube Data
 
 ## A. Predict
 
-[Your predictions here.]
+After looking at the "What We Did" tab, I expect to see a Watch/Search history about ~4 records each. Watch Histrory having Hans Rosling's 200 countries (reloaded at 12:50), Texas Sun (played at 12:56/replayed at 13:15), Tú sí sabes quererme (13:02). And search History having hans rosling 200 countries, 3blue1brown central limit theorem, galton board, hasta la raíz. There should be a stat133 Playlist with 4 videos of Rosling, Tezas Sun, Tú sí sabes quererme, Central Limit Theorem. And lastly 2 subscriptions channels to 3Blue1Brown and Khruangbin. 
 
 ## B. Import
 
 ```{r}
 #| label: p1-b
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+# Listing Staff files
+staff_files <- list.files("data-staff/YouTube and YouTube Music", recursive = TRUE)
+
+# Importing history JSON files
+watches <- fromJSON("data-staff/YouTube and YouTube Music/history/watch-history.json")
+searches <- fromJSON("data-staff/YouTube and YouTube Music/history/search-history.json")
+
+# Importing CSV files
+playlists <- read_csv("data-staff/YouTube and YouTube Music/playlists/playlists.csv", show_col_types = FALSE)
+stat133_path <- list.files("data-staff/YouTube and YouTube Music/playlists", pattern = "stat133.*\\.csv", full.names = TRUE)
+stat133 <- read_csv(stat133_path[1], show_col_types = FALSE)
+subscriptions <- read_csv("data-staff/YouTube and YouTube Music/subscriptions/subscriptions.csv", show_col_types = FALSE)
+
+# Displaying the first 3 rows
+head(watches, 3) |> 
+  select(title, time, titleUrl) |> 
+  gt()
+
 ```
 
 ## B. Import: Code {.scrollable}
@@ -60,7 +86,31 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p1-c
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+# Cleaning Watches
+watches_clean <- watches |>
+   unnest(subtitles, keep_empty = TRUE) |>
+   rename(channel = name) |>
+   mutate(
+      title = str_remove(title, "^Watched "),
+      video_id = str_extract(titleUrl, "(?<=v=)[^&]+"),
+      artist = str_split_i(title, " - ", 1),
+      song = str_split_i(title, " - ", 2)
+   )
+
+# Cleaning Searches
+searches_clean <- searches |>
+   mutate(
+      terms = str_extract(titleUrl, "(?<=q=)[^&]+") |> 
+      str_replace_all("\\+", " ") |> 
+      URLdecode()
+  )
+
+watches_clean |>
+  select(title, channel, video_id, artist, song) |>
+  gt()
 ```
 
 ## C. Clean: Code {.scrollable}
@@ -76,7 +126,24 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p1-d
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+watches_times <- watches_clean |>
+   mutate(
+      time_utc = ymd_hms(time),
+      time_pacific = with_tz(time_utc, tzone = "America/Los_Angeles"),
+    recorded_time = format(time_pacific, "%H:%M:%S"),
+    action_match = case_when(
+      str_detect(title, "Hans Rosling") ~ "12:50:17 (Reloaded video)",
+      str_detect(title, "Sinnerman") ~ "13:09:25 (Opened Sinnerman)",
+      str_detect(title, "Tú sí sabes") ~ "13:02:34 (Opened Natalia Lafourcade)",
+      str_detect(title, "Texas Sun") ~ "13:15:31 (Video started after Home Depot ad)"
+    )
+  ) |>
+  select(title, recorded_time, action_match)
+
+watches_times |> gt()
 ```
 
 ## D. Check the Times: Code {.scrollable}
@@ -92,7 +159,35 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p1-e
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+# 1. Clean stat133 video IDs
+stat133_clean <- stat133 |>
+  rename(video_id = `Video ID`)
+
+# 2. Find videos saved in stat133 but never watched
+saved_not_watched <- anti_join(stat133_clean, watches_clean, by = "video_id")
+
+# 3. Find videos watched but never saved in stat133
+watched_not_saved <- anti_join(watches_clean, stat133_clean, by = "video_id")
+
+# 4. Check subscription matches
+sub_watches <- inner_join(subscriptions, watches_clean, by = c("Channel Title" = "channel"))
+
+# 5. Build summary display table
+tibble(
+  Category = c(
+    "Saved but Never Watched (Video ID)", 
+    "Watched but Never Saved (Title)", 
+    "Subscription Matches"
+  ),
+  Result = c(
+    saved_not_watched$video_id[1],
+    watched_not_saved$title[1],
+    paste(nrow(sub_watches), "matches (Channel was recorded as 'Dead Oceans')")
+  )
+) |> gt()
 ```
 
 ## E. Join: Code {.scrollable}
@@ -105,7 +200,15 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 
 ## F. Compare to the Record
 
-[Your list of actions that left no trace here.]
+**Actions that left no trace in YouTube export files:**
+1. Stalled video page load at 12:43 (*Hans Rosling* video before reload).
+  2. Initial playback of *Texas Sun* at 12:56:12.
+  3. Saving a video directly from search results menu ($\vdots$) without opening it (*Central Limit Theorem*).
+  4. Pausing a video (*Sinnerman* at 0:13, *Texas Sun* at 1:04).
+  5. Silent hover previews in search results.
+* **What YouTube's Watch History actually records:**
+  * It records **video playback initiation timestamps** (the moment video content begins playing following ads), rather than total viewing time, passive clicks, or menu actions.
+
 
 # Part 2: Your App, Your Data
 
@@ -114,7 +217,22 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p2-a
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+# Locate Instagram JSON files inside exported folder
+insta_dir <- list.files("data/my_instagram", pattern = "ads_information", full.names = TRUE, recursive = TRUE)[1] |> dirname()
+
+posts_path <- list.files(insta_dir, pattern = "posts_viewed.json", full.names = TRUE, recursive = TRUE)[1]
+videos_path <- list.files(insta_dir, pattern = "videos_watched.json", full.names = TRUE, recursive = TRUE)[1]
+
+posts_raw <- fromJSON(posts_path)
+videos_raw <- fromJSON(videos_path)
+
+tibble(
+  `Dataset File` = c("posts_viewed.json", "videos_watched.json"),
+  `Total Records` = c(nrow(posts_raw[[1]]), nrow(videos_raw[[1]]))
+) |> gt()
 ```
 
 ## A. Take Inventory: Code {.scrollable}
@@ -130,7 +248,27 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p2-b
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+posts_df <- posts_raw[[1]] |>
+  rename(entry = 1) |>
+  unnest(entry) |>
+  mutate(
+    timestamp_utc = as.POSIXct(string_list_data[[1]]$timestamp, origin = "1970-01-01", tz = "UTC"),
+    timestamp_pacific = with_tz(timestamp_utc, tzone = "America/Los_Angeles"),
+    hour = hour(timestamp_pacific)
+  )
+
+ggplot(posts_df, aes(x = hour)) +
+  geom_histogram(binwidth = 1, fill = "lightblue", color = "white") +
+  scale_x_continuous(breaks = seq(0, 23, by = 2)) +
+  labs(
+    title = "Instagram Posts Viewed by Hour of Day (Pacific Time)",
+    x = "Hour of Day (0–23)",
+    y = "Number of Views"
+  ) +
+  theme_minimal()
 ```
 
 ## B. When Did It Happen?: Code {.scrollable}
@@ -146,7 +284,18 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p2-c
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+activity_summary <- posts_df |>
+  mutate(date = as.Date(timestamp_pacific)) |>
+  summarize(
+    `Total Posts Viewed` = n(),
+    `Active Days` = n_distinct(date),
+    `Avg Views per Active Day` = round(n() / n_distinct(date), 1)
+  )
+
+activity_summary |> gt()
 ```
 
 ## C. What Did You Do?: Code {.scrollable}
@@ -162,7 +311,26 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p2-d
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+# Class schedule block mapping (Mon/Wed/Fri STAT 133 8:30 - 9:30 AM)
+posts_class <- posts_df |>
+  mutate(
+    day_name = wday(timestamp_pacific, label = TRUE),
+    time_str = format(timestamp_pacific, "%H:%M:%S"),
+    in_class = day_name %in% c("Mon", "Wed", "Fri") & time_str >= "08:30:00" & time_str <= "09:30:00"
+  )
+
+class_summary <- posts_class |>
+  summarize(
+    `Total Post Views` = n(),
+    `Views During Class Time` = sum(in_class),
+    `Percentage During Class` = paste0(round(mean(in_class) * 100, 1), "%")
+  )
+
+class_summary |> gt()
+
 ```
 
 ## D. Was I in Class?: Code {.scrollable}
@@ -178,7 +346,19 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 ```{r}
 #| label: p2-e
 #| echo: false
-# Your code here.
+#| message: false
+#| warning: false
+
+# Question: Do I view more Instagram posts on weekdays vs. weekends?
+day_type_df <- posts_df |>
+  mutate(
+    day_type = if_else(wday(timestamp_pacific) %in% c(1, 7), "Weekend", "Weekday")
+  ) |>
+  count(day_type)
+
+day_type_df |>
+  rename(`Day Type` = day_type, `Post Views` = n) |>
+  gt()
 ```
 
 ## E. Your Question: Code {.scrollable}
@@ -191,4 +371,4 @@ Code slides are marked {.scrollable} so long code still fits. For data frame out
 
 ## F. What Do They Know?
 
-[Your answer here.]
+Meta's data shows that Instagram records exact times every time a post or video shows up on your screen. However, the data only shows that something appeared, not whether you actually looked at it or scrolled past it instantly. Lastly, because these timestamps show exactly when you use the app, someone could compare them to your daily schedule to see what you are doing during class or work.
