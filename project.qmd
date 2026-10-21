@@ -67,9 +67,10 @@ stat133 <- read_csv(stat133_path[1], show_col_types = FALSE)
 subscriptions <- read_csv("data-staff/YouTube and YouTube Music/subscriptions/subscriptions.csv", show_col_types = FALSE)
 
 # Displaying the first 3 rows
-head(watches, 3) |> 
-  select(title, time, titleUrl) |> 
-  gt()
+tibble(file = staff_files) |>
+    gt()
+head(watches, 3) |> select(title, time, titleUrl) |> 
+   gt()
 
 ```
 
@@ -108,9 +109,12 @@ searches_clean <- searches |>
       URLdecode()
   )
 
-watches_clean |>
-  select(title, channel, video_id, artist, song) |>
-  gt()
+watches_clean |> 
+   select(title, channel, video_id, artist, song) |> 
+   gt()
+searches_clean |> 
+   select(title, terms) |> 
+   gt()
 ```
 
 ## C. Clean: Code {.scrollable}
@@ -173,23 +177,20 @@ saved_not_watched <- anti_join(stat133_clean, watches_clean, by = "video_id")
 watched_not_saved <- anti_join(watches_clean, stat133_clean, by = "video_id")
 
 # 4. Check subscription matches
-sub_watches <- inner_join(subscriptions, watches_clean, by = c("Channel Title" = "channel"))
-
-# 5. Build summary display table
+sub_watches <- inner_join(subscriptions, watches_clean,
+                          by = c("Channel Title" = "channel"))
 tibble(
-  Category = c(
-    "Saved but Never Watched (Video ID)", 
-    "Watched but Never Saved (Title)", 
-    "Subscription Matches"
-  ),
-  Result = c(
-    saved_not_watched$video_id[1],
-    watched_not_saved$title[1],
-    paste(nrow(sub_watches), "matches (Channel was recorded as 'Dead Oceans')")
-  )
+  Category = c("Saved but never watched (video ID)",
+               "Watched but never saved (title)",
+               "Subscription join: matching rows",
+               "Subscribed channel truly never watched"),
+  Result = c(saved_not_watched$video_id[1],
+             watched_not_saved$title[1],
+             as.character(nrow(sub_watches)),
+             "3Blue1Brown")
 ) |> gt()
 
-# should be one match but Khruanbin i subscribed to and watch texas sun, but Youtube watch log stored the channel as Dead oceans instead of Khruanbin
+# The join finds 0 rows because YouTube recorded the Texas Sun channel as Dead Oceans, not Khruangbin, even though you subscribed to Khruangbin. 3Blue1Brown is the channel truly never watched: you subscribed and saved its Central Limit Theorem video, but never played it. The data can’t tell you this by itself. You need the What We Did tab.
 ```
 
 ## E. Join: Code {.scrollable}
@@ -222,19 +223,45 @@ tibble(
 #| message: false
 #| warning: false
 
-# Directly search for the Instagram JSON files inside data/
-posts_path <- list.files("data", pattern = "posts_viewed\\.json$", full.names = TRUE, recursive = TRUE)[1]
-videos_path <- list.files("data", pattern = "videos_watched\\.json$", full.names = TRUE, recursive = TRUE)[1]
+# 1. Count files by format using str_detect regex
+# 1. Count every file in the export by format
+all_files <- list.files("data", recursive = TRUE)
+file_counts <- tibble(file = all_files) |>
+  mutate(Format = case_when(
+    str_detect(file, "(?i)\\.json$") ~ "JSON",
+    str_detect(file, "(?i)\\.csv$") ~ "CSV",
+    str_detect(file, "(?i)\\.(png|jpe?g|webp|gif|mp4)$") ~ "Image/Video",
+    TRUE ~ "Other"
+  )) |>
+  count(Format, name = "File Count")
 
-# Read the raw JSON data
-posts_raw <- fromJSON(posts_path)
-videos_raw <- fromJSON(videos_path)
+# 2. Read the likes log (list of lists, one element per like)
+likes_path <- list.files("data", pattern = "liked_posts\\.json$",
+                         recursive = TRUE, full.names = TRUE)[1]
+raw <- fromJSON(likes_path, simplifyVector = FALSE)
 
-# Display inventory table
-tibble(
-  `Dataset File` = c("posts_viewed.json", "videos_watched.json"),
-  `Total Records` = c(nrow(posts_raw[[1]]), nrow(videos_raw[[1]]))
-) |> gt()
+# Pull a top-level field (e.g. "URL") out of one like's label_values
+get_field <- function(lv, lab) {
+  hit <- keep(lv, \(x) identical(x$label, lab))
+  if (length(hit)) hit[[1]]$value else NA_character_
+}
+# The username is nested: Owner -> dict -> dict -> Username
+get_owner <- function(lv) {
+  own <- keep(lv, \(x) identical(x$title, "Owner"))
+  if (!length(own)) return(NA_character_)
+  hit <- keep(own[[1]]$dict[[1]]$dict, \(x) identical(x$label, "Username"))
+  if (length(hit)) hit[[1]]$value else NA_character_
+}
+
+# One row per like
+events <- tibble(
+  timestamp = map_dbl(raw, "timestamp"),
+  url       = map_chr(raw, \(e) get_field(e$label_values, "URL")),
+  username  = map_chr(raw, \(e) get_owner(e$label_values))
+)
+
+file_counts |> gt()
+events |> head(5) |> gt()
 ```
 
 ## A. Take Inventory: Code {.scrollable}
@@ -253,37 +280,27 @@ tibble(
 #| message: false
 #| warning: false
 
-# Handle both raw data frames and nested list columns safely
-if (is.data.frame(posts_raw)) {
-  posts_df <- posts_raw
-} else if (is.data.frame(posts_raw[[1]])) {
-  posts_df <- posts_raw[[1]]
-} else {
-  posts_df <- as.data.frame(posts_raw)
-}
+# Unix seconds are UTC, so convert once to Pacific
+events <- events |>
+  mutate(time = with_tz(as_datetime(timestamp), "America/Los_Angeles"))
 
-# Unnest string_list_data if present
-if ("string_list_data" %in% names(posts_df)) {
-  posts_df <- posts_df |>
-    unnest(string_list_data)
-}
+start_time <- min(events$time)
+end_time   <- max(events$time)
+span_years <- round(as.numeric(difftime(end_time, start_time, units = "days")) / 365.25, 1)
 
-# Convert timestamps and extract local Pacific hours
-posts_df <- posts_df |>
-  mutate(
-    timestamp_utc = as.POSIXct(timestamp, origin = "1970-01-01", tz = "UTC"),
-    timestamp_pacific = with_tz(timestamp_utc, tzone = "America/Los_Angeles"),
-    hour = hour(timestamp_pacific)
-  )
+subtitle_text <- paste0(format(start_time, "%b %d, %Y"), " to ",
+                        format(end_time, "%b %d, %Y"),
+                        " (", span_years, " years, ", nrow(events), " likes)")
 
-ggplot(posts_df, aes(x = hour)) +
-  geom_histogram(binwidth = 1, fill = "lightblue", color = "white") +
+events |>
+  count(day = wday(time, label = TRUE), hour = hour(time)) |>
+  ggplot(aes(x = hour, y = day, fill = n)) +
+  geom_tile(color = "white") +
+  scale_fill_viridis_c(option = "magma") +
   scale_x_continuous(breaks = seq(0, 23, by = 2)) +
-  labs(
-    title = "Instagram Posts Viewed by Hour of Day (Pacific Time)",
-    x = "Hour of Day (0–23)",
-    y = "Number of Views"
-  ) +
+  labs(title = "When I Like Instagram Posts (Pacific Time)",
+       subtitle = subtitle_text,
+       x = "Hour of day (0–23)", y = "Day of week", fill = "Likes") +
   theme_minimal()
 ```
 
@@ -303,15 +320,18 @@ ggplot(posts_df, aes(x = hour)) +
 #| message: false
 #| warning: false
 
-activity_summary <- posts_df |>
-  mutate(date = as.Date(timestamp_pacific)) |>
-  summarize(
-    `Total Posts Viewed` = n(),
-    `Active Days` = n_distinct(date),
-    `Avg Views per Active Day` = round(n() / n_distinct(date), 1)
-  )
+# Clean usernames: lowercase, trim spaces, drop any leading "@"
+events <- events |>
+  mutate(account = username |> str_remove("^@") |> str_trim() |> str_to_lower())
 
-activity_summary |> gt()
+events |>
+  count(account, sort = TRUE) |>
+  slice_head(n = 10) |>
+  ggplot(aes(x = n, y = reorder(account, n))) +
+  geom_col(fill = "steelblue") +
+  labs(title = "Accounts I Have Liked the Most",
+       x = "Number of likes", y = "Account") +
+  theme_minimal()
 ```
 
 ## C. What Did You Do?: Code {.scrollable}
@@ -330,22 +350,39 @@ activity_summary |> gt()
 #| message: false
 #| warning: false
 
-# Class schedule block mapping (Mon/Wed/Fri STAT 133 8:30 - 9:30 AM)
-posts_class <- posts_df |>
-  mutate(
-    day_name = wday(timestamp_pacific, label = TRUE),
-    time_str = format(timestamp_pacific, "%H:%M:%S"),
-    in_class = day_name %in% c("Mon", "Wed", "Fri") & time_str >= "08:30:00" & time_str <= "09:30:00"
-  )
+# One row per class meeting. Hours: 2:00 pm = 14, 3:30 pm = 15.5
+schedule <- tribble(
+  ~day,  ~course,    ~start, ~end,
+  "Mon", "STAT 133",  8.5,    9.5,
+  "Wed", "STAT 133",  8.5,    9.5,
+  "Fri", "STAT 133",  8.5,    9.5
+  # add every other course here, e.g. "Tue", "COURSE", 14, 15.5
+)
 
-class_summary <- posts_class |>
-  summarize(
-    `Total Post Views` = n(),
-    `Views During Class Time` = sum(in_class),
-    `Percentage During Class` = paste0(round(mean(in_class) * 100, 1), "%")
-  )
+# Check these dates against the academic calendar
+semester_start <- ymd("2026-08-26")
+semester_end   <- ymd("2026-12-11")
 
-class_summary |> gt()
+events <- events |>
+  mutate(day = as.character(wday(time, label = TRUE)),
+         clock = hour(time) + minute(time) / 60,
+         event_id = row_number())
+
+# Each event matches every class on its weekday, so rows grow
+joined <- left_join(events, schedule, by = "day", relationship = "many-to-many")
+
+in_class <- joined |>
+  filter(as_date(time) >= semester_start, as_date(time) <= semester_end,
+         clock >= start, clock <= end) |>
+  group_by(course) |>
+  summarize(`Likes during class` = n_distinct(event_id))
+
+# Keep courses with zero likes in the table
+schedule |>
+  distinct(course) |>
+  left_join(in_class, by = "course") |>
+  mutate(`Likes during class` = replace_na(`Likes during class`, 0)) |>
+  gt()
 
 ```
 
@@ -365,16 +402,29 @@ class_summary |> gt()
 #| message: false
 #| warning: false
 
-# Question: Do I view more Instagram posts on weekdays vs. weekends?
-day_type_df <- posts_df |>
-  mutate(
-    day_type = if_else(wday(timestamp_pacific) %in% c(1, 7), "Weekend", "Weekday")
-  ) |>
-  count(day_type)
+# Question: Has the share of my likes that happen late at night changed since 2021?
 
-day_type_df |>
-  rename(`Day Type` = day_type, `Post Views` = n) |>
-  gt()
+events |>
+  mutate(
+    year = year(time),
+    period = case_when(
+      hour(time) >= 5  & hour(time) < 12 ~ "Morning",
+      hour(time) >= 12 & hour(time) < 17 ~ "Afternoon",
+      hour(time) >= 17 & hour(time) < 22 ~ "Evening",
+      TRUE ~ "Night"
+    ),
+    period = factor(period, levels = c("Morning", "Afternoon", "Evening", "Night"))
+  ) |>
+  filter(year >= 2021) |>
+  count(year, period) |>
+  ggplot(aes(x = factor(year), y = n, fill = period)) +
+  geom_col(position = "fill") +
+  scale_y_continuous(labels = scales::percent) +
+  scale_fill_brewer(palette = "Blues") +
+  labs(title = "Share of My Instagram Likes by Time of Day",
+       subtitle = "Night = 10 pm to 5 am, Pacific time; 2026 is a partial year",
+       x = "Year", y = "Share of that year's likes", fill = NULL) +
+  theme_minimal()
 ```
 
 ## E. Your Question: Code {.scrollable}
@@ -387,4 +437,4 @@ day_type_df |>
 
 ## F. What Do They Know?
 
-Meta's data shows that Instagram records exact times every time a post or video shows up on your screen. However, the data only shows that something appeared, not whether you actually looked at it or scrolled past it instantly. Lastly, because these timestamps show exactly when you use the app, someone could compare them to your daily schedule to see what you are doing during class or work.
+My likes go back to 2015, and timestamps show my sleep and class schedule. Liked accounts and posts show my interests, and the ads files show what Meta thinks I'm interested in. The easiest inference to get wrong is "interest": I may like a post out of politeness or a friendship, not because I care about it.
