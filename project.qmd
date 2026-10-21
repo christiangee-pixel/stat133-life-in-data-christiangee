@@ -223,7 +223,6 @@ tibble(
 #| message: false
 #| warning: false
 
-# 1. Count files by format using str_detect regex
 # 1. Count every file in the export by format
 all_files <- list.files("data", recursive = TRUE)
 file_counts <- tibble(file = all_files) |>
