@@ -188,6 +188,8 @@ tibble(
     paste(nrow(sub_watches), "matches (Channel was recorded as 'Dead Oceans')")
   )
 ) |> gt()
+
+# should be one match but Khruanbin i subscribed to and watch texas sun, but Youtube watch log stored the channel as Dead oceans instead of Khruanbin
 ```
 
 ## E. Join: Code {.scrollable}
@@ -220,15 +222,15 @@ tibble(
 #| message: false
 #| warning: false
 
-# Locate Instagram JSON files inside exported folder
-insta_dir <- list.files("data/my_instagram", pattern = "ads_information", full.names = TRUE, recursive = TRUE)[1] |> dirname()
+# Directly search for the Instagram JSON files inside data/
+posts_path <- list.files("data", pattern = "posts_viewed\\.json$", full.names = TRUE, recursive = TRUE)[1]
+videos_path <- list.files("data", pattern = "videos_watched\\.json$", full.names = TRUE, recursive = TRUE)[1]
 
-posts_path <- list.files(insta_dir, pattern = "posts_viewed.json", full.names = TRUE, recursive = TRUE)[1]
-videos_path <- list.files(insta_dir, pattern = "videos_watched.json", full.names = TRUE, recursive = TRUE)[1]
-
+# Read the raw JSON data
 posts_raw <- fromJSON(posts_path)
 videos_raw <- fromJSON(videos_path)
 
+# Display inventory table
 tibble(
   `Dataset File` = c("posts_viewed.json", "videos_watched.json"),
   `Total Records` = c(nrow(posts_raw[[1]]), nrow(videos_raw[[1]]))
@@ -251,11 +253,25 @@ tibble(
 #| message: false
 #| warning: false
 
-posts_df <- posts_raw[[1]] |>
-  rename(entry = 1) |>
-  unnest(entry) |>
+# Handle both raw data frames and nested list columns safely
+if (is.data.frame(posts_raw)) {
+  posts_df <- posts_raw
+} else if (is.data.frame(posts_raw[[1]])) {
+  posts_df <- posts_raw[[1]]
+} else {
+  posts_df <- as.data.frame(posts_raw)
+}
+
+# Unnest string_list_data if present
+if ("string_list_data" %in% names(posts_df)) {
+  posts_df <- posts_df |>
+    unnest(string_list_data)
+}
+
+# Convert timestamps and extract local Pacific hours
+posts_df <- posts_df |>
   mutate(
-    timestamp_utc = as.POSIXct(string_list_data[[1]]$timestamp, origin = "1970-01-01", tz = "UTC"),
+    timestamp_utc = as.POSIXct(timestamp, origin = "1970-01-01", tz = "UTC"),
     timestamp_pacific = with_tz(timestamp_utc, tzone = "America/Los_Angeles"),
     hour = hour(timestamp_pacific)
   )
