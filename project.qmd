@@ -350,13 +350,17 @@ events |>
 #| message: false
 #| warning: false
 
-# One row per class meeting. Hours: 2:00 pm = 14, 3:30 pm = 15.5
+# One row per class meeting. Hours: 1:00 pm = 13, 3:30 pm = 15.5
 schedule <- tribble(
-  ~day,  ~course,    ~start, ~end,
-  "Mon", "STAT 133",  8.5,    9.5,
-  "Wed", "STAT 133",  8.5,    9.5,
-  "Fri", "STAT 133",  8.5,    9.5
-  # add every other course here, e.g. "Tue", "COURSE", 14, 15.5
+  ~day,  ~course,      ~start, ~end,
+  "Mon", "STAT 133",    8.5,    9.5,
+  "Wed", "STAT 133",    8.5,    9.5,
+  "Fri", "STAT 133",    8.5,    9.5,
+  "Mon", "ECON C125",  13,     14,
+  "Wed", "ECON C125",  13,     14,
+  "Fri", "ECON C125",  13,     14,
+  "Tue", "MATH 55",    14,     15.5,
+  "Thu", "MATH 55",    14,     15.5
 )
 
 # Check these dates against the academic calendar
