@@ -20,8 +20,3 @@ Digital platforms log thousands of timestamped actions, revealing detailed patte
 ## Tools Used
 * **R:** `tidyverse` (`dplyr`, `ggplot2`, `tidyr`, `stringr`, `purrr`), `jsonlite`, `lubridate`, `gt`
 * **Publishing:** Quarto (`revealjs`) & GitHub Pages
-EOF
-
-git add README.md index.html
-git commit -m "Add portfolio README and index.html for GitHub Pages"
-git push
