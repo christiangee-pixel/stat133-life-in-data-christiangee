@@ -1,8 +1,7 @@
 # Your Life in Data
 
 **Author:** Christian Gee  
-**Live Presentation:** [View Rendered RevealJS Slides](https://christiangee-pixel.github.io/stat133-life-in-data-christiangee/)
-
+**Live Presentation:** [View Rendered RevealJS Slides](https://christiangee-pixel.github.io/stat133-life-in-data-christiangee/project.html)
 ## Overview & Research Questions
 Digital platforms log thousands of timestamped actions, revealing detailed patterns about daily routines and personal habits. In this project, I analyzed personal data exports in R to answer two primary questions:
 1. **How accurately do platform logs capture real-world behavior?** Using a controlled YouTube Takeout dataset, I audited which user actions (watches, searches, playlists, subscriptions) leave a trace versus which go unrecorded.
